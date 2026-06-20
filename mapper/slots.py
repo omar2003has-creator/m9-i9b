@@ -56,15 +56,17 @@ def _find_ingredient(question: str) -> str | None:
     return None
 
 def _find_author(question: str) -> str | None:
-    """Use spaCy NER to find PERSON entity, with regex fallback."""
-    # spaCy first
+    # spaCy NER first
     if nlp is not None:
-        doc = nlp(question)
-        for ent in doc.ents:
-            if ent.label_ == "PERSON":
-                return ent.text
+        try:
+            doc = nlp(question)
+            for ent in doc.ents:
+                if ent.label_ == "PERSON":
+                    return ent.text
+        except Exception:
+            pass
 
-    # Fallback: "by author <Name>" or "by <Name Surname>"
+    # Regex fallback — works without spaCy
     match = re.search(r"by author\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)", question)
     if match:
         return match.group(1)
@@ -74,7 +76,6 @@ def _find_author(question: str) -> str | None:
         return match.group(1)
 
     return None
-
 def extract_slots(question: str, shape: ShapeId) -> dict:
     q = question.lower()
 
