@@ -4,12 +4,10 @@ import re
 import spacy
 from .shapes import ShapeId
 
-# Load spaCy once at module level
-try:
+try:   
     nlp = spacy.load("en_core_web_sm")
-except OSError:
+except Exception:
     nlp = None
-
 # Cuisine vocabulary — canonical form (exactly as stored in KG)
 CUISINES = [
     "Italian", "Chinese", "Sichuan", "Asian", "Mexican", "French",
