@@ -1,54 +1,88 @@
-"""Intent classifier — map NL question to a canonical ShapeId.
+"""Intent classifier — map NL question to a canonical ShapeId."""
 
-This file is your responsibility. Read the 15 supported shapes in
-`shapes.ShapeId` and `shapes.CANONICAL_CYPHER`, then implement
-`detect_shape` so that each of the 15 canonical eval questions in
-`data/eval_questions.jsonl` is classified to the gold shape, and
-adversarial / off-template questions return None.
-
-The deterministic mapper is the production-discipline arm of M9B; a
-classifier that returns the wrong shape on a supported question is a
-real bug, and a classifier that returns a confident answer on an
-off-template question is the silent-failure mode the Reading warns
-against. Prefer None over a false positive.
-"""
-
+import re
 from .shapes import ShapeId
+
+# Cuisine vocabulary from the KG
+CUISINES = {
+    "italian", "chinese", "sichuan", "asian", "mexican", "french",
+    "japanese", "indian", "thai", "mediterranean", "american",
+    "greek", "spanish", "world", "middle eastern", "korean"
+}
+
+# Cuisines that trigger hierarchical [:SUBCLASS_OF*0..] traversal
+HIERARCHICAL_CUISINES = {"asian", "chinese", "world", "middle eastern"}
 
 
 def detect_shape(question: str) -> ShapeId | None:
-    """Classify the question into one of the 15 ShapeId values, or None.
+    q = question.lower().strip()
 
-    Suggested approach: a small set of keyword / regex rules over the
-    question text that match the shape vocabulary used by the recipe
-    KG. Look for cues such as:
-      - "by author <name>", "by <Name>"   → author shapes
-      - "<cuisine name>"                  → cuisine shapes
-      - "use <ingredient>", "with <ingredient>" → ingredient shapes
-      - "but not <ingredient>"            → q14 (negation)
-      - "ranked by popularity" / "most popular" → q9
-      - "under <N> minutes"               → q10
-      - "ingredients used in"             → q11 (inverse)
-      - "authors of"                      → q12
-      - "or any subtype" / "or any kind"  → q13
-      - "optionally tagged"               → q15
-      - "require <technique>"             → q7
+    # Q14 — negation: must fire before Q1/Q5 (both also contain "use")
+    if "but not" in q or "without" in q:
+        return ShapeId.Q14
 
-    For cuisines and ingredients, you can use the schema label vocabulary
-    (Cuisine.name values, Ingredient.name values) to disambiguate which
-    slot type the question is naming. A spaCy NER pass on PERSON entities
-    helps for q2 / q8.
+    # Q15 — optionally tagged
+    if "optionally tagged" in q:
+        return ShapeId.Q15
 
-    Returns None when no rule fires — the orchestrator raises
-    UnsupportedQueryError in that case, which is the correct behaviour
-    for an out-of-scope question.
-    """
-    # TODO (intent classifier):
-    # 1. Lowercase the question for pattern matching.
-    # 2. Apply rules in priority order — more-specific shapes (q14
-    #    "but not", q8 "by ... that use") before less-specific (q1, q3).
-    # 3. Return the matching ShapeId, or None if nothing matches.
-    raise NotImplementedError(
-        "detect_shape is not yet implemented — see the Integration Guide "
-        "Intent Classification section and the docstring above."
-    )
+    # Q11 — inverse: ingredients used in a cuisine
+    if "ingredients used in" in q:
+        return ShapeId.Q11
+
+    # Q12 — authors of a cuisine
+    if "authors of" in q:
+        return ShapeId.Q12
+
+    # Q13 — ingredient + subtype hierarchy
+    if "or any subtype" in q or "or any kind" in q:
+        return ShapeId.Q13
+
+    # Q10 — prep time filter
+    if re.search(r"under\s+\d+\s*minutes", q):
+        return ShapeId.Q10
+
+    # Q9 — ranked by popularity
+    if "ranked by popularity" in q or "most popular" in q:
+        return ShapeId.Q9
+
+    # Q7 — technique (require ... technique)
+    if "require" in q and "technique" in q:
+        return ShapeId.Q7
+
+    # Detect building blocks for remaining shapes
+    has_cuisine = any(c in q for c in CUISINES)
+    is_hierarchical = any(c in q for c in HIERARCHICAL_CUISINES)
+    # Ingredient cue: "use <x>" or "with <x>" — NOT bare ingredient names
+    has_ingredient_cue = bool(re.search(r"\buse\b|\bwith\b", q))
+    # Author cue: "by author X" or "by <Capitalized Name>"
+    has_author = "by author" in q or bool(re.search(r"\bby\s+[A-Z][a-z]+", question))
+
+    # Q8 — author + ingredient (must fire before Q2 and Q1)
+    if has_author and has_ingredient_cue:
+        return ShapeId.Q8
+
+    # Q2 — author only
+    if has_author:
+        return ShapeId.Q2
+
+    # Q6 — hierarchical cuisine + ingredient
+    if has_cuisine and has_ingredient_cue and is_hierarchical:
+        return ShapeId.Q6
+
+    # Q5 — direct cuisine + ingredient
+    if has_cuisine and has_ingredient_cue:
+        return ShapeId.Q5
+
+    # Q4 — hierarchical cuisine only
+    if has_cuisine and is_hierarchical:
+        return ShapeId.Q4
+
+    # Q3 — direct cuisine only
+    if has_cuisine:
+        return ShapeId.Q3
+
+    # Q1 — ingredient cue only (no cuisine, no author)
+    if has_ingredient_cue:
+        return ShapeId.Q1
+
+    return None
